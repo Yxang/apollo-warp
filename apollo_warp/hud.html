@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ApolloWarp 控制面板</title>
+<style>
+:root { color-scheme: dark; font: 16px system-ui; background: #10151c; color: #edf2fa }
+main { max-width: 38rem; margin: 4vh auto; padding: 1.25rem }
+h1 { font-size: 1.55rem; margin-top: 0 }
+fieldset { background: #19222e; border: 1px solid #354355; border-radius: .8rem; padding: 1rem; margin: 1rem 0 }
+legend { padding: 0 .45rem }
+button, select, textarea, input { font: inherit; color: inherit; background: #253448; border: 1px solid #506683; padding: .65rem; border-radius: .55rem }
+button { cursor: pointer; margin: .22rem .25rem .22rem 0 }
+button:hover, button:focus-visible { background: #37516f }
+textarea { box-sizing: border-box; display: block; width: 100%; min-height: 5rem; margin-bottom: .65rem }
+#message { min-height: 1.5em; color: #98e1d8 } #message[data-error="true"] { color: #ffb9b9 }
+</style>
+</head>
+<body>
+<main>
+<h1>⚡ ApolloWarp</h1>
+<p id="status" role="status">请输入主机密钥</p>
+<form id="auth">
+<label for="token">主机密钥</label>
+<input id="token" type="password" autocomplete="off" required>
+<button type="submit">连接</button>
+</form>
+<fieldset>
+<legend>显示器</legend>
+<button id="privacy" disabled>切换物理屏防窥</button>
+<div><label for="resolution">分辨率</label>
+<select id="resolution">
+<option value="retina_auto">自适应客户端</option>
+<option>2560x1440@120</option>
+<option>3840x2160@60</option>
+<option>1920x1080@120</option>
+</select></div>
+<div><label for="monitors">虚拟显示器</label>
+<select id="monitors"><option>1</option><option>2</option><option>3</option></select></div>
+</fieldset>
+<fieldset>
+<legend>剪贴板</legend>
+<textarea id="clipboard" aria-label="剪贴板文本"></textarea>
+<button id="pull">从主机读取</button><button id="push">发送到主机</button>
+</fieldset>
+<button id="restart">重启 Apollo</button>
+<p id="message" role="status"></p>
+</main>
+<script>
+const item = name => document.getElementById(name);
+let state;
+let token = "";
+let busy = false;
+function report(text, error = false) {
+  item('message').textContent = text;
+  item('message').dataset.error = error;
+}
+async function api(path, payload) {
+  const options = {headers: {'X-Warp-Token': token}};
+  if (payload !== undefined) {
+    options.method = 'POST';
+    options.headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(payload);
+  }
+  const response = await fetch('/api/' + path, {...options, redirect: 'error'});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+function render(next) {
+  state = next;
+  item('status').textContent = state.streaming ? state.app + ' 串流中' : '当前无串流';
+  item('privacy').textContent = state.privacy_mode === 'on' ? '恢复物理屏' : '开启物理屏防窥';
+  item('privacy').disabled = state.app !== 'Warp Desktop' && state.privacy_mode !== 'on';
+  item('resolution').value = state.resolution;
+  item('monitors').value = state.virtual_monitors;
+  item('monitors').disabled = state.app !== 'Warp Desktop';
+}
+async function refresh() {
+  try { render(await api('status')); report(''); }
+  catch (error) { report(error.message, true); }
+}
+async function act(work) {
+  if (busy) return;
+  busy = true;
+  try { await work(); report('已应用'); }
+  catch (error) {
+    if (state) render(state);
+    report(error.message, true);
+  }
+  finally { busy = false; }
+}
+item('privacy').onclick = () => act(async () => render(await api('display/mode', {
+  privacy_mode: state.privacy_mode === 'on' ? 'off' : 'on'
+})));
+item('resolution').onchange = event => act(async () =>
+  render(await api('display/resolution', {preset: event.target.value})));
+item('monitors').onchange = event => act(async () =>
+  render(await api('display/virtual-monitors', {count: Number(event.target.value)})));
+item('pull').onclick = () => act(async () => {
+  item('clipboard').value = (await api('clipboard', {action: 'pull'})).text;
+});
+item('push').onclick = () => act(async () => {
+  await api('clipboard', {action: 'push', text: item('clipboard').value});
+});
+item('restart').onclick = () => {
+  if (confirm('重启 Apollo 会中断正在进行的串流。继续？'))
+    act(async () => { await api('service/restart', {}); await refresh(); });
+};
+item('auth').onsubmit = event => {
+  event.preventDefault();
+  token = item('token').value;
+  item('token').value = '';
+  refresh();
+};
+setInterval(() => { if (state && !busy) refresh(); }, 4000);
+</script>
+</body>
+</html>

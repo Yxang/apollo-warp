@@ -1,0 +1,94 @@
+name: Build ApolloWarp releases
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Includes the source privacy scan and authenticated UDP/HTTP tests.
+      - run: PYTHONPATH="$PWD" python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+  build-macos:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and archive the universal app
+        run: |
+          bash scripts/install-mac-client.sh --build "$RUNNER_TEMP/ApolloWarp.app"
+          codesign --verify --strict "$RUNNER_TEMP/ApolloWarp.app"
+          ditto -c -k --keepParent "$RUNNER_TEMP/ApolloWarp.app" ApolloWarp-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: ApolloWarp-macOS.zip
+          if-no-files-found: error
+
+  build-windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and archive the Windows executables
+        shell: pwsh
+        run: |
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          $bundle = Join-Path $env:RUNNER_TEMP 'ApolloWarp'
+          $null = New-Item -ItemType Directory -Path $bundle
+          $refs = @('/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll')
+          & $csc /nologo /platform:x64 /target:exe /codepage:65001 "/out:$bundle\ApolloWarpWinDisplay.exe" @refs src/ApolloWarpWinDisplay.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Display build failed' }
+          & $csc /nologo /platform:x64 /target:winexe /codepage:65001 "/out:$bundle\ApolloWarpWinOverlay.exe" @refs /reference:System.Web.Extensions.dll src/ApolloWarpWinOverlay.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Overlay build failed' }
+          Copy-Item README.md,"apollo_warp" -Destination $bundle -Recurse
+          $scripts = New-Item -ItemType Directory -Path (Join-Path $bundle 'scripts')
+          Copy-Item scripts/install-windows.ps1 -Destination $scripts.FullName
+          Compress-Archive -Path $bundle -DestinationPath ApolloWarp-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: ApolloWarp-Windows-x64.zip
+          if-no-files-found: error
+
+  build-linux:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Archive the Linux installer and Python runtime files
+        run: tar -czf ApolloWarp-Linux-x64.tar.gz --exclude='__pycache__' README.md apollo_warp bin/apollo-warp scripts/install-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: ApolloWarp-Linux-x64.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-macos, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/ApolloWarp-macOS.zip
+            dist/ApolloWarp-Windows-x64.zip
+            dist/ApolloWarp-Linux-x64.tar.gz
+          fail_on_unmatched_files: true
