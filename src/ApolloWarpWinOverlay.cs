@@ -737,3 +737,242 @@ internal sealed class ApolloWarpWinOverlay : Form
         base.OnFormClosed(e);
     }
 }
+
+
+internal sealed class ApolloWarpDashboard : Form
+{
+    private readonly ApolloWarpWinOverlay app;
+    private readonly FlowLayoutPanel computerList = new FlowLayoutPanel {
+        Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown,
+        WrapContents = false, BackColor = WarpTheme.Background, Padding = new Padding(8)
+    };
+    private readonly TextBox enrollBox = new TextBox {
+        Dock = DockStyle.Fill, BackColor = WarpTheme.Control, ForeColor = WarpTheme.Text,
+        BorderStyle = BorderStyle.FixedSingle
+    };
+    private readonly PictureBox previewBox = new PictureBox {
+        Dock = DockStyle.Fill, BackColor = Color.Black, SizeMode = PictureBoxSizeMode.Zoom
+    };
+    private readonly Label previewStatus = WarpTheme.Label("Enable a second screen in Warp Desktop");
+    private readonly Label notice = WarpTheme.Notice();
+    private Button yuvBtn, swapBtn;
+
+    internal ApolloWarpDashboard(ApolloWarpWinOverlay owner)
+    {
+        app = owner;
+        WarpTheme.Style(this);
+        Text = "ApolloWarp — Parsec Desktop";
+        StartPosition = FormStartPosition.CenterScreen;
+        ClientSize = new Size(920, 580);
+        MinimumSize = new Size(780, 480);
+
+        var root = WarpTheme.Rows(52, 42, -1, 34);
+        var header = WarpTheme.Columns(-1, 140, 140);
+        header.Padding = new Padding(12, 8, 12, 4);
+        header.Controls.Add(WarpTheme.Label("⚡ ApolloWarp · Computers", false, true), 0, 0);
+        header.Controls.Add(WarpTheme.Button("🔍 Scan Network", () => app.Run(null, "Scanning network", "discover", "--save"), WarpTheme.Accent), 1, 0);
+        header.Controls.Add(WarpTheme.Button("🔑 Copy Share Code", () => app.Run(null, "Exporting share code", "export-enroll")), 2, 0);
+
+        var enrollBar = WarpTheme.Columns(130, -1, 120);
+        enrollBar.Padding = new Padding(12, 4, 12, 4);
+        enrollBar.Controls.Add(WarpTheme.Label("Enroll warp:// code:"), 0, 0);
+        enrollBar.Controls.Add(enrollBox, 1, 0);
+        enrollBar.Controls.Add(WarpTheme.Button("Enroll Client", () => {
+            string code = enrollBox.Text.Trim();
+            if (code.Length > 0) app.Run(null, "Enrolling client", "enroll", code);
+        }), 2, 0);
+
+        var body = WarpTheme.Columns(-1, 310);
+        body.Padding = new Padding(8);
+        body.Controls.Add(computerList, 0, 0);
+
+        var side = WarpTheme.Rows(180, -1);
+        var clientCard = WarpTheme.Rows(30, 38, 38, 38, 34);
+        clientCard.BackColor = WarpTheme.Card;
+        clientCard.Padding = new Padding(10);
+        clientCard.Controls.Add(WarpTheme.Label("Client & Clipboard", true), 0, 0);
+        yuvBtn = WarpTheme.Button("YUV 4:4:4: ON", () => app.Change(null, "yuv444"));
+        swapBtn = WarpTheme.Button("Cmd ⇄ Ctrl: ON", () => app.Change(null, "swap-keys"));
+        clientCard.Controls.Add(yuvBtn, 0, 1);
+        clientCard.Controls.Add(swapBtn, 0, 2);
+        var clipRow = WarpTheme.Columns(-1, -1);
+        clipRow.Controls.Add(WarpTheme.Button("📤 Push Clip", () => {
+            if (app.Selected != null) app.Run(app.Selected, "Pushing clipboard", "clipboard", "push");
+        }), 0, 0);
+        clipRow.Controls.Add(WarpTheme.Button("📥 Pull Clip", () => {
+            if (app.Selected != null) app.Run(app.Selected, "Pulling clipboard", "clipboard", "pull");
+        }), 1, 0);
+        clientCard.Controls.Add(clipRow, 0, 3);
+        clientCard.Controls.Add(WarpTheme.Button("🔄 Restart Host Stream Service", () => {
+            if (app.Selected != null) app.Run(app.Selected, "Restarting host service", "restart");
+        }), 0, 4);
+
+        var previewCard = WarpTheme.Rows(28, -1, 24);
+        previewCard.BackColor = WarpTheme.Card;
+        previewCard.Padding = new Padding(10);
+        previewCard.Controls.Add(WarpTheme.Label("Secondary Virtual Display", true), 0, 0);
+        previewCard.Controls.Add(previewBox, 0, 1);
+        previewCard.Controls.Add(previewStatus, 0, 2);
+
+        side.Controls.Add(clientCard, 0, 0);
+        side.Controls.Add(previewCard, 0, 1);
+        body.Controls.Add(side, 1, 0);
+
+        root.Controls.Add(header, 0, 0);
+        root.Controls.Add(enrollBar, 0, 1);
+        root.Controls.Add(body, 0, 2);
+        root.Controls.Add(notice, 0, 3);
+        Controls.Add(root);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); return; }
+        base.OnFormClosing(e);
+    }
+
+    internal void BuildComputers() { Render(); }
+
+    internal void Render()
+    {
+        yuvBtn.Text = "🎨 YUV 4:4:4 Crisp Text: " + (app.Preference("yuv444") ? "ON" : "OFF");
+        swapBtn.Text = "⌨ Cmd ⇄ Ctrl Mapping: " + (app.Preference("swap_keys") ? "ON" : "OFF");
+        computerList.SuspendLayout();
+        computerList.Controls.Clear();
+        foreach (var host in app.Computers)
+        {
+            WarpComputer item = host;
+            var card = WarpTheme.Rows(32, 36);
+            card.Width = 550;
+            card.Height = 84;
+            card.BackColor = item == app.Selected ? Color.FromArgb(30, 39, 54) : WarpTheme.Card;
+            card.Margin = new Padding(4);
+            card.Padding = new Padding(8);
+            var top = WarpTheme.Columns(-1, 130, 110, 110);
+            string sub = WarpCli.Value(item.Metadata, "os", "host") + " · " + WarpCli.Value(item.Metadata, "gpu", "GPU");
+            top.Controls.Add(WarpTheme.Label(item.Name + "  (" + sub + ")", true), 0, 0);
+            top.Controls.Add(WarpTheme.Label(item.Status), 1, 0);
+            top.Controls.Add(WarpTheme.Button("Connect", () => {
+                app.Select(item);
+                app.Run(item, "Connecting to " + item.Name, "connect");
+            }, WarpTheme.Accent), 2, 0);
+            top.Controls.Add(WarpTheme.Button("Disconnect", () => app.Run(item, "Disconnecting " + item.Name, "disconnect")), 3, 0);
+
+            var bottom = WarpTheme.Columns(-1, -1, -1);
+            string priv = WarpCli.Value(item.State, "privacy_mode", "off");
+            int mons = Math.Max(1, WarpCli.Count(item.State));
+            bottom.Controls.Add(WarpTheme.Button("🕶 Privacy: " + priv.ToUpperInvariant(), () => app.Change(item, "privacy")), 0, 0);
+            bottom.Controls.Add(WarpTheme.Button("🖥 Screens: " + mons, () => app.Change(item, "monitors")), 1, 0);
+            bottom.Controls.Add(WarpTheme.Button("📐 " + ApolloWarpWinOverlay.PresetLabel(item.State), () => app.Change(item, "resolution")), 2, 0);
+            card.Controls.Add(top, 0, 0);
+            card.Controls.Add(bottom, 0, 1);
+            computerList.Controls.Add(card);
+        }
+        computerList.ResumeLayout();
+    }
+
+    internal void SetFrame(Image frame, string caption)
+    {
+        if (previewBox.Image != null) previewBox.Image.Dispose();
+        previewBox.Image = frame;
+        previewStatus.Text = caption;
+    }
+
+    internal void Report(string text, bool error)
+    {
+        notice.Text = text;
+        notice.ForeColor = error ? WarpTheme.Danger : WarpTheme.Muted;
+    }
+}
+
+internal sealed class HudPanel : Form
+{
+    private readonly ApolloWarpWinOverlay app;
+    private readonly ComboBox hostBox = new ComboBox {
+        Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList,
+        BackColor = WarpTheme.Control, ForeColor = WarpTheme.Text, FlatStyle = FlatStyle.Flat
+    };
+    private readonly Label notice = WarpTheme.Notice();
+    private Button privBtn, monBtn, resBtn, yuvBtn;
+
+    internal HudPanel(ApolloWarpWinOverlay owner)
+    {
+        app = owner;
+        WarpTheme.Style(this);
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        ClientSize = new Size(320, 340);
+        TopMost = true;
+        ShowInTaskbar = false;
+        BackColor = WarpTheme.Card;
+
+        var root = WarpTheme.Rows(38, 36, 42, 42, 42, 42, 32);
+        root.Padding = new Padding(10);
+        var top = WarpTheme.Columns(-1, 110);
+        top.Controls.Add(WarpTheme.Label("⚡ In-Stream HUD", true), 0, 0);
+        top.Controls.Add(WarpTheme.Button("Dashboard", () => app.OpenDashboard()), 1, 0);
+        hostBox.SelectedIndexChanged += delegate {
+            int idx = hostBox.SelectedIndex;
+            if (idx >= 0 && idx < app.Computers.Count) app.Select(app.Computers[idx]);
+        };
+        var row1 = WarpTheme.Columns(-1, -1);
+        privBtn = WarpTheme.Button("🕶 Privacy", () => app.Change(app.Selected, "privacy"));
+        monBtn = WarpTheme.Button("🖥 Screens", () => app.Change(app.Selected, "monitors"));
+        row1.Controls.Add(privBtn, 0, 0);
+        row1.Controls.Add(monBtn, 1, 0);
+
+        var row2 = WarpTheme.Columns(-1, -1);
+        resBtn = WarpTheme.Button("📐 Resolution", () => app.Change(app.Selected, "resolution"));
+        yuvBtn = WarpTheme.Button("🎨 YUV 4:4:4", () => app.Change(null, "yuv444"));
+        row2.Controls.Add(resBtn, 0, 0);
+        row2.Controls.Add(yuvBtn, 1, 0);
+
+        var row3 = WarpTheme.Columns(-1, -1);
+        row3.Controls.Add(WarpTheme.Button("📤 Push Clip", () => {
+            if (app.Selected != null) app.Run(app.Selected, "Pushing clipboard", "clipboard", "push");
+        }), 0, 0);
+        row3.Controls.Add(WarpTheme.Button("📥 Pull Clip", () => {
+            if (app.Selected != null) app.Run(app.Selected, "Pulling clipboard", "clipboard", "pull");
+        }), 1, 0);
+
+        var row4 = WarpTheme.Columns(-1, -1);
+        row4.Controls.Add(WarpTheme.Button("Connect", () => {
+            if (app.Selected != null) app.Run(app.Selected, "Connecting", "connect");
+        }, WarpTheme.Accent), 0, 0);
+        row4.Controls.Add(WarpTheme.Button("Disconnect", () => {
+            if (app.Selected != null) app.Run(app.Selected, "Disconnecting", "disconnect");
+        }), 1, 0);
+
+        root.Controls.Add(top, 0, 0);
+        root.Controls.Add(hostBox, 0, 1);
+        root.Controls.Add(row1, 0, 2);
+        root.Controls.Add(row2, 0, 3);
+        root.Controls.Add(row3, 0, 4);
+        root.Controls.Add(row4, 0, 5);
+        root.Controls.Add(notice, 0, 6);
+        Controls.Add(root);
+    }
+
+    internal void BuildComputers()
+    {
+        hostBox.Items.Clear();
+        foreach (var host in app.Computers) hostBox.Items.Add(host.Name + " (" + host.Status + ")");
+        if (app.Selected != null) hostBox.SelectedIndex = app.Computers.IndexOf(app.Selected);
+    }
+
+    internal void Render()
+    {
+        var host = app.Selected;
+        Json state = host == null ? null : host.State;
+        privBtn.Text = "🕶 Privacy: " + WarpCli.Value(state, "privacy_mode", "off").ToUpperInvariant();
+        monBtn.Text = "🖥 Screens: " + Math.Max(1, WarpCli.Count(state));
+        resBtn.Text = "📐 " + ApolloWarpWinOverlay.PresetLabel(state);
+        yuvBtn.Text = "🎨 4:4:4: " + (app.Preference("yuv444") ? "ON" : "OFF");
+    }
+
+    internal void Report(string text, bool error)
+    {
+        notice.Text = text;
+        notice.ForeColor = error ? WarpTheme.Danger : WarpTheme.Muted;
+    }
+}
