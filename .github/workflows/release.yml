@@ -47,13 +47,13 @@ jobs:
           $bundle = Join-Path $env:RUNNER_TEMP 'ApolloWarp'
           $null = New-Item -ItemType Directory -Path $bundle
           $refs = @('/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll')
-          & $csc /nologo /platform:x64 /target:exe /codepage:65001 "/out:$bundle\ApolloWarpWinDisplay.exe" @refs src/ApolloWarpWinDisplay.cs
+          & $csc /nologo /platform:x64 /target:exe /codepage:65001 "/out:$bundle\ApolloWarpWinDisplay.exe" @refs "src\ApolloWarpWinDisplay.cs"
           if ($LASTEXITCODE -ne 0) { throw 'Display build failed' }
-          & $csc /nologo /platform:x64 /target:winexe /codepage:65001 "/out:$bundle\ApolloWarpWinOverlay.exe" @refs /reference:System.Web.Extensions.dll src/ApolloWarpWinOverlay.cs
+          & $csc /nologo /platform:x64 /target:winexe /codepage:65001 "/out:$bundle\ApolloWarpWinOverlay.exe" @refs /reference:System.Web.Extensions.dll "src\ApolloWarpWinOverlay.cs"
           if ($LASTEXITCODE -ne 0) { throw 'Overlay build failed' }
           Copy-Item README.md,"apollo_warp" -Destination $bundle -Recurse
           $scripts = New-Item -ItemType Directory -Path (Join-Path $bundle 'scripts')
-          Copy-Item scripts/install-windows.ps1 -Destination $scripts.FullName
+          Copy-Item "scripts\install-windows.ps1" -Destination $scripts.FullName
           Compress-Archive -Path $bundle -DestinationPath ApolloWarp-Windows-x64.zip
       - uses: actions/upload-artifact@v4
         with:
