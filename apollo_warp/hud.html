@@ -3,118 +3,328 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ApolloWarp 控制面板</title>
+<meta name="color-scheme" content="dark">
+<title>ApolloWarp · 主机控制台</title>
 <style>
-:root { color-scheme: dark; font: 16px system-ui; background: #10151c; color: #edf2fa }
-main { max-width: 38rem; margin: 4vh auto; padding: 1.25rem }
-h1 { font-size: 1.55rem; margin-top: 0 }
-fieldset { background: #19222e; border: 1px solid #354355; border-radius: .8rem; padding: 1rem; margin: 1rem 0 }
-legend { padding: 0 .45rem }
-button, select, textarea, input { font: inherit; color: inherit; background: #253448; border: 1px solid #506683; padding: .65rem; border-radius: .55rem }
-button { cursor: pointer; margin: .22rem .25rem .22rem 0 }
-button:hover, button:focus-visible { background: #37516f }
-textarea { box-sizing: border-box; display: block; width: 100%; min-height: 5rem; margin-bottom: .65rem }
-#message { min-height: 1.5em; color: #98e1d8 } #message[data-error="true"] { color: #ffb9b9 }
+:root {
+  color-scheme: dark;
+  font: 16px/1.5 system-ui, sans-serif;
+  --bg: #0e1117;
+  --card: #171c26;
+  --control: #222c3b;
+  --line: #303b4d;
+  --text: #eff4ff;
+  --muted: #a7b4c7;
+  --accent: #6ce5da;
+  --error: #ff8d9f;
+  background: var(--bg);
+  color: var(--text);
+}
+* { box-sizing: border-box }
+body { margin: 0 }
+header { border-bottom: 1px solid var(--line); background: #121722 }
+nav, main { max-width: 68rem; margin: auto; padding-inline: clamp(1rem, 4vw, 2.5rem) }
+nav { display: flex; justify-content: space-between; align-items: center; gap: .75rem; min-height: 4.5rem }
+.brand { display: flex; align-items: center; gap: .75rem; font-size: 1.06rem; font-weight: 750 }
+.mark { display: grid; place-items: center; width: 2.2rem; height: 2.2rem; border-radius: .65rem; color: var(--bg); background: var(--accent) }
+main { padding-block: clamp(1.5rem, 5vw, 3rem) }
+.heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .75rem; margin-bottom: 1.2rem }
+h1, h2, p { margin: 0 }
+h1 { font-size: clamp(1.65rem, 4vw, 2.3rem); overflow-wrap: anywhere; line-height: 1.2 }
+h2 { font-size: .98rem }
+.eyebrow { color: var(--muted); font-size: .84rem; margin-bottom: .35rem }
+.badge { display: inline-flex; align-items: center; gap: .5rem; padding: .35rem .8rem; border: 1px solid var(--line); border-radius: 2rem; color: var(--muted); background: var(--card) }
+.badge::before { content: ""; width: .48rem; height: .48rem; border-radius: 50%; background: currentColor }
+.badge[data-state="online"] { color: var(--accent) }
+.badge[data-state="error"], #message[data-error="true"] { color: var(--error) }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem }
+.card { min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: .9rem; padding: 1rem }
+.display { display: grid; gap: .7rem; align-content: space-between }
+.value { font-size: 1.45rem; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere }
+.hint { color: var(--muted); font-size: .85rem }
+.row { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem }
+button, select, textarea, input { font: inherit; color: inherit; padding: .55rem .75rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--control) }
+button { cursor: pointer }
+button:hover:not(:disabled), select:hover:not(:disabled) { border-color: var(--accent) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+button:disabled, select:disabled { color: var(--muted); opacity: .62; cursor: default }
+button.primary { background: var(--accent); color: var(--bg); border-color: transparent; font-weight: 700 }
+button[aria-pressed="true"] { background: #123d3b; border-color: #32776f; color: var(--accent) }
+button.danger { color: var(--error) }
+select { width: 100% }
+.clipboard { margin-top: .8rem }
+textarea { display: block; width: 100%; min-height: 6rem; margin-block: .65rem; resize: vertical }
+footer { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: .6rem; margin-top: 1rem; padding-top: .75rem; border-top: 1px solid var(--line) }
+#message { color: var(--muted); overflow-wrap: anywhere; flex: 1 1 15rem }
+.drawer { margin-bottom: 1rem }
+.drawer form { display: grid; gap: .65rem; margin-top: .65rem }
+.drawer input { min-width: 0; flex: 1 1 14rem }
+@media (max-width: 40rem) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .resolution { grid-column: 1 / -1 }
+}
 </style>
 </head>
 <body>
+<header><nav aria-label="主机控制">
+  <div class="brand"><span class="mark" aria-hidden="true">W</span>ApolloWarp</div>
+  <button id="enrollment" aria-expanded="true" aria-controls="drawer">Token 配网</button>
+</nav></header>
 <main>
-<h1>⚡ ApolloWarp</h1>
-<p id="status" role="status">请输入主机密钥</p>
-<form id="auth">
-<label for="token">主机密钥</label>
-<input id="token" type="password" autocomplete="off" required>
-<button type="submit">连接</button>
-</form>
-<fieldset>
-<legend>显示器</legend>
-<button id="privacy" disabled>切换物理屏防窥</button>
-<div><label for="resolution">分辨率</label>
-<select id="resolution">
-<option value="retina_auto">自适应客户端</option>
-<option>2560x1440@120</option>
-<option>3840x2160@60</option>
-<option>1920x1080@120</option>
-</select></div>
-<div><label for="monitors">虚拟显示器</label>
-<select id="monitors"><option>1</option><option>2</option><option>3</option></select></div>
-</fieldset>
-<fieldset>
-<legend>剪贴板</legend>
-<textarea id="clipboard" aria-label="剪贴板文本"></textarea>
-<button id="pull">从主机读取</button><button id="push">发送到主机</button>
-</fieldset>
-<button id="restart">重启 Apollo</button>
-<p id="message" role="status"></p>
+  <section id="drawer" class="card drawer" aria-labelledby="enroll-title">
+    <h2 id="enroll-title">连接主机控制台</h2>
+    <form id="auth">
+      <label for="token" class="hint">输入主机 Token 或 warp:// 配网码</label>
+      <div class="row">
+        <input id="token" type="password" autocomplete="off" spellcheck="false" required>
+        <button id="authorize" type="submit" class="primary">连接</button>
+      </div>
+    </form>
+  </section>
+  <div class="heading">
+    <div><p class="eyebrow">主机控制台</p><h1 id="host">显示与串流</h1></div>
+    <p id="status" class="badge" role="status">待配网</p>
+  </div>
+  <div class="grid">
+    <section class="card display">
+      <h2>物理屏防窥</h2>
+      <p class="value" id="privacy-state">—</p>
+      <button id="privacy" aria-pressed="false" disabled>切换防窥</button>
+    </section>
+    <section class="card display">
+      <h2>虚拟显示器</h2>
+      <p class="value" id="monitor-state">—</p>
+      <div id="monitors" class="row" role="group" aria-label="虚拟显示器数量">
+        <button data-count="1" aria-pressed="false" disabled>1 屏</button>
+        <button data-count="2" aria-pressed="false" disabled>2 屏</button>
+        <button data-count="3" aria-pressed="false" disabled>3 屏</button>
+      </div>
+      <p class="hint" id="monitor-hint" hidden>启动 Warp Desktop 后可添加副屏。</p>
+    </section>
+    <section class="card display resolution">
+      <h2><label for="resolution">分辨率与刷新率</label></h2>
+      <p class="value" id="resolution-state">—</p>
+      <select id="resolution" disabled>
+        <option value="" disabled selected>等待主机状态</option>
+        <option value="retina_auto">匹配客户端</option>
+        <option>2560x1440@120</option>
+        <option>3840x2160@60</option>
+        <option>1920x1080@120</option>
+      </select>
+    </section>
+  </div>
+  <section class="card clipboard">
+    <h2><label for="clipboard">剪贴板</label></h2>
+    <textarea id="clipboard" placeholder="编辑要发送的文本，或从主机读取" disabled></textarea>
+    <div class="row">
+      <button id="pull" disabled>从主机读取</button><button id="push" disabled>发送到主机</button>
+    </div>
+  </section>
+  <footer>
+    <p id="message" role="status">连接主机后可调节显示和剪贴板。</p>
+    <button id="restart" class="danger" disabled>重启串流服务</button>
+  </footer>
 </main>
 <script>
+"use strict";
 const item = name => document.getElementById(name);
-let state;
+const monitorButtons = [...item("monitors").querySelectorAll("button")];
+let state = null;
 let token = "";
+let enrolled = false;
+let connection = "idle";
 let busy = false;
+let checking = false;
+let revision = 0;
+let restartTimer;
+
 function report(text, error = false) {
-  item('message').textContent = text;
-  item('message').dataset.error = error;
+  item("message").textContent = text;
+  item("message").dataset.error = error;
+}
+function drawer(open) {
+  item("drawer").hidden = !open;
+  item("enrollment").setAttribute("aria-expanded", open);
+}
+function parseToken(value) {
+  if (value.startsWith("warp://")) {
+    const base64 = value.slice(7).replace(/-/g, "+").replace(/_/g, "/");
+    const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0));
+    value = JSON.parse(new TextDecoder().decode(bytes)).token;
+  }
+  if (typeof value !== "string" || !/^[!-~]+$/.test(value)) throw new Error("请输入有效的主机 Token 或配网码。");
+  return value;
 }
 async function api(path, payload) {
-  const options = {headers: {'X-Warp-Token': token}};
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 45000);
+  const options = {headers: {"X-Warp-Token": token}, signal: controller.signal, redirect: "error", cache: "no-store"};
   if (payload !== undefined) {
-    options.method = 'POST';
-    options.headers['Content-Type'] = 'application/json';
+    options.method = "POST";
+    options.headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(payload);
   }
-  const response = await fetch('/api/' + path, {...options, redirect: 'error'});
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error);
-  return data;
+  try {
+    const response = await fetch("/api/" + path, options);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(response.status === 401 ? "Token 无效，请重新配网。" : data.error || `请求失败（${response.status}）`);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  } catch (error) {
+    if (error.name === "AbortError") throw new Error("主机响应超时。");
+    if (error instanceof TypeError) throw new Error("无法连接主机。");
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
-function render(next) {
-  state = next;
-  item('status').textContent = state.streaming ? state.app + ' 串流中' : '当前无串流';
-  item('privacy').textContent = state.privacy_mode === 'on' ? '恢复物理屏' : '开启物理屏防窥';
-  item('privacy').disabled = state.app !== 'Warp Desktop' && state.privacy_mode !== 'on';
-  item('resolution').value = state.resolution;
-  item('monitors').value = state.virtual_monitors;
-  item('monitors').disabled = state.app !== 'Warp Desktop';
+function render() {
+  const ready = Boolean(state) && !busy;
+  const privateScreen = state?.privacy_mode === "on";
+  const monitorLocked = ["WindowsDisplay", "LinuxDisplay"].includes(state?.backend) && state.app !== "Warp Desktop";
+  item("status").dataset.state = state ? "online" : connection === "error" ? "error" : "";
+  item("status").textContent = state
+    ? (state.streaming ? (state.app || "主机") + " 串流中" : "主机在线 · 待机")
+    : ({connecting: "连接中", error: "主机不可用", idle: "待配网"}[connection]);
+  item("privacy-state").textContent = state ? (privateScreen ? "防窥开启" : "防窥关闭") : "—";
+  item("privacy").textContent = privateScreen ? "恢复物理屏" : "开启防窥";
+  item("privacy").setAttribute("aria-pressed", privateScreen);
+  item("privacy").disabled = !ready || (state.app === "Physical Mirror" && !privateScreen);
+  item("monitor-state").textContent = state ? state.virtual_monitors + " 屏" : "—";
+  item("monitor-hint").hidden = !monitorLocked;
+  for (const button of monitorButtons) {
+    button.setAttribute("aria-pressed", Number(button.dataset.count) === state?.virtual_monitors);
+    button.disabled = !ready || monitorLocked;
+  }
+  const select = item("resolution");
+  select.value = state?.resolution || "";
+  item("resolution-state").textContent = state && select.selectedOptions.length ? select.selectedOptions[0].textContent : "—";
+  for (const name of ["resolution", "clipboard", "pull", "push", "restart"]) item(name).disabled = !ready;
+  for (const name of ["token", "authorize"]) item(name).disabled = busy;
+}
+function unavailable(error) {
+  state = null;
+  connection = "error";
+  if (error.status === 401 || error.status === 403) {
+    token = "";
+    enrolled = false;
+    drawer(true);
+  }
+  report(error.message, true);
 }
 async function refresh() {
-  try { render(await api('status')); report(''); }
-  catch (error) { report(error.message, true); }
-}
-async function act(work) {
-  if (busy) return;
-  busy = true;
-  try { await work(); report('已应用'); }
-  catch (error) {
-    if (state) render(state);
-    report(error.message, true);
+  if (!enrolled || busy || checking) return;
+  checking = true;
+  const current = revision;
+  try {
+    const next = await api("status");
+    if (current !== revision) return;
+    if (!state && connection === "error") report("已重新连接主机。");
+    state = next;
+  } catch (error) {
+    if (current === revision) unavailable(error);
+  } finally {
+    checking = false;
+    render();
   }
-  finally { busy = false; }
 }
-item('privacy').onclick = () => act(async () => render(await api('display/mode', {
-  privacy_mode: state.privacy_mode === 'on' ? 'off' : 'on'
-})));
-item('resolution').onchange = event => act(async () =>
-  render(await api('display/resolution', {preset: event.target.value})));
-item('monitors').onchange = event => act(async () =>
-  render(await api('display/virtual-monitors', {count: Number(event.target.value)})));
-item('pull').onclick = () => act(async () => {
-  item('clipboard').value = (await api('clipboard', {action: 'pull'})).text;
-});
-item('push').onclick = () => act(async () => {
-  await api('clipboard', {action: 'push', text: item('clipboard').value});
-});
-item('restart').onclick = () => {
-  if (confirm('重启 Apollo 会中断正在进行的串流。继续？'))
-    act(async () => { await api('service/restart', {}); await refresh(); });
+async function act(work, progress, success) {
+  if (!state || busy) return;
+  busy = true;
+  ++revision;
+  report(progress);
+  // Disable the controls without resetting a value the user just selected.
+  render();
+  try {
+    await work();
+    report(success);
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) unavailable(error);
+    else report(error.message, true);
+  } finally {
+    busy = false;
+    render();
+  }
+}
+item("privacy").onclick = () => act(async () => {
+  state = await api("display/mode", {privacy_mode: state.privacy_mode === "on" ? "off" : "on"});
+}, "正在切换防窥…", "已更新防窥状态。");
+item("resolution").onchange = event => {
+  const preset = event.target.value;
+  act(async () => {
+    state = await api("display/resolution", {preset});
+  }, "正在切换分辨率…", "已更新分辨率。");
 };
-item('auth').onsubmit = event => {
+for (const button of monitorButtons) button.onclick = () => act(async () => {
+  state = await api("display/virtual-monitors", {count: Number(button.dataset.count)});
+}, "正在更新显示器…", "已更新显示器数量。");
+item("pull").onclick = () => act(async () => {
+  item("clipboard").value = (await api("clipboard", {action: "pull"})).text;
+}, "正在读取主机剪贴板…", "已读取主机剪贴板。");
+item("push").onclick = () => act(async () => {
+  await api("clipboard", {action: "push", text: item("clipboard").value});
+}, "正在发送剪贴板…", "已发送到主机。");
+item("restart").onclick = () => {
+  const button = item("restart");
+  if (!restartTimer) {
+    button.textContent = "确认重启";
+    report("重启会中断串流。再次点击确认。");
+    restartTimer = setTimeout(() => {
+      restartTimer = undefined;
+      button.textContent = "重启串流服务";
+      if (!busy && state) report("已取消重启。");
+    }, 5000);
+    return;
+  }
+  clearTimeout(restartTimer);
+  restartTimer = undefined;
+  button.textContent = "重启串流服务";
+  act(async () => {
+    await api("service/restart", {});
+    state = await api("status");
+  }, "正在重启串流服务…", "已重启串流服务。");
+};
+item("enrollment").onclick = () => {
+  const open = item("drawer").hidden;
+  drawer(open);
+  if (open) item("token").focus();
+};
+item("auth").onsubmit = async event => {
   event.preventDefault();
-  token = item('token').value;
-  item('token').value = '';
-  refresh();
+  if (busy) return;
+  try { token = parseToken(item("token").value.trim()); }
+  catch (error) { report("请输入有效的主机 Token 或配网码。", true); return; }
+  item("token").value = "";
+  busy = true;
+  enrolled = false;
+  state = null;
+  ++revision;
+  connection = "connecting";
+  report("正在连接主机…");
+  render();
+  try {
+    state = await api("status");
+    enrolled = true;
+    drawer(false);
+    report("已连接主机。");
+    try {
+      const details = await api("discover");
+      if (details.name) item("host").textContent = details.name;
+    } catch (_) { /* Host metadata is optional. */ }
+    if (document.activeElement === document.body) item("enrollment").focus();
+  } catch (error) {
+    unavailable(error);
+    token = "";
+  } finally {
+    busy = false;
+    render();
+  }
 };
-setInterval(() => { if (state && !busy) refresh(); }, 4000);
+render();
+setInterval(refresh, 4000);
 </script>
 </body>
 </html>

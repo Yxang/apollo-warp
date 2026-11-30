@@ -84,14 +84,18 @@ class ApolloAPI:
         self.context = (ssl.create_default_context(cafile=str(ca_file)) if ca_file
                         else ssl._create_unverified_context())
 
-    def post(self, path, payload):
+    def request(self, method, path, payload=None):
         if not self.username or not self.password:
             raise ApolloError("Apollo admin credentials are missing from the host agent settings")
         token = base64.b64encode(f"{self.username}:{self.password}".encode()).decode()
         conn = http.client.HTTPSConnection("127.0.0.1", self.port, context=self.context, timeout=5)
+        headers = {"Authorization": "Basic " + token}
+        body = None
+        if payload is not None:
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(payload)
         try:
-            conn.request("POST", path, json.dumps(payload),
-                         {"Content-Type": "application/json", "Authorization": "Basic " + token})
+            conn.request(method, path, body, headers)
             response = conn.getresponse()
             if response.status == 401:
                 raise ApolloError("Apollo rejected the configured admin credentials")
@@ -105,6 +109,12 @@ class ApolloAPI:
             raise ApolloError("No valid response from the local Apollo API") from error
         finally:
             conn.close()
+
+    def get(self, path):
+        return self.request("GET", path)
+
+    def post(self, path, payload):
+        return self.request("POST", path, payload)
 
     def restart(self):
         if self.post("/api/restart", {}).get("status") is False:
@@ -131,6 +141,20 @@ class Pairing:
                 state[name] = {"submitted": True}
                 write_json(self.state_file, state)
                 return True
+            if hasattr(self.api, "get"):
+                try:
+                    pending = self.api.get("/api/pin").get("pairings")
+                except ApolloError:
+                    pending = None
+                if isinstance(pending, list):
+                    if not pending:
+                        return False
+                    for item in reversed(pending):
+                        pid = item.get("id") if isinstance(item, dict) else None
+                        if isinstance(pid, str) and re.fullmatch(r"[0-9a-fA-F]{32}", pid):
+                            if self.api.post("/api/pin", {"pairing_id": pid, "pin": pin, "name": name}).get("status") is True:
+                                return True
+                    return False
             return self.api.post("/api/pin", {"pin": pin, "name": name}).get("status") is True
 
 

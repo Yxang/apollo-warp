@@ -13,7 +13,7 @@ install -m 755 "$root/bin/apollo-warp" "$stage/Contents/Resources/bin/apollo-war
 cp "$root"/apollo_warp/*.py "$root"/apollo_warp/hud.html "$stage/Contents/Resources/apollo_warp/"
 local arch
 for arch in arm64 x86_64; do
-    swiftc -swift-version 5 -O -target "$arch-apple-macosx12.0" "$root/src/ApolloWarpApp.swift" \
+    swiftc -swift-version 5 -O -target "$arch-apple-macosx13.0" "$root/src/ApolloWarpApp.swift" \
         -o "$stage/Contents/ApolloWarp-$arch"
 done
 lipo -create "$stage/Contents/ApolloWarp-arm64" "$stage/Contents/ApolloWarp-x86_64" \
@@ -28,8 +28,7 @@ cat > "$stage/Contents/Info.plist" <<'PLIST'
     <key>CFBundleName</key><string>ApolloWarp</string>
     <key>CFBundleExecutable</key><string>ApolloWarp</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleVersion</key><string>1</string>
-    <key>LSUIElement</key><true/>
+    <key>CFBundleVersion</key><string>2</string>
     <key>NSAppTransportSecurity</key>
     <dict><key>NSAllowsLocalNetworking</key><true/></dict>
     <key>NSLocalNetworkUsageDescription</key>

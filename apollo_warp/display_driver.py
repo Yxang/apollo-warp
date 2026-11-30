@@ -286,7 +286,7 @@ class LinuxDisplay(_CommandDisplay):
                                       "-video_size", f"{width}x{height}", "-i", f"{self.display_env}+{x},0",
                                       "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-",
                                       binary=True, timeout=3)
-                if frame.startswith(b"\xff\xd8") and frame.endswith(b"\xff\xd9"):
+                if isinstance(frame, bytes) and frame.startswith(b"\xff\xd8") and frame.endswith(b"\xff\xd9"):
                     return frame
             except (OSError, subprocess.SubprocessError):
                 pass

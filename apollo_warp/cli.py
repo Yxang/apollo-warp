@@ -107,8 +107,14 @@ def ensure_agent_settings(path):
         settings = read_json(path, {})
         token = os.environ.get("APOLLO_WARP_TOKEN") or settings.get("token")
         token = validate_token(token) if token else secrets.token_urlsafe(24)
-        if settings.get("token") != token:
+        username = settings.get("username") or "apollo"
+        password = settings.get("password") or token
+        if (settings.get("token") != token
+                or settings.get("username") != username
+                or settings.get("password") != password):
             settings["token"] = token
+            settings["username"] = username
+            settings["password"] = password
             write_json(path, settings)
         return settings
 

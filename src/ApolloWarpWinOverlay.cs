@@ -1,49 +1,347 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Json = System.Collections.Generic.Dictionary<string, object>;
+using UiTimer = System.Windows.Forms.Timer;
+
+internal static class WarpTheme
+{
+    internal static readonly Color Background = Color.FromArgb(14, 17, 23);
+    internal static readonly Color Card = Color.FromArgb(23, 28, 38);
+    internal static readonly Color Control = Color.FromArgb(34, 44, 59);
+    internal static readonly Color Line = Color.FromArgb(48, 59, 77);
+    internal static readonly Color Text = Color.FromArgb(239, 244, 255);
+    internal static readonly Color Muted = Color.FromArgb(167, 180, 199);
+    internal static readonly Color Accent = Color.FromArgb(108, 229, 218);
+    internal static readonly Color Danger = Color.FromArgb(255, 141, 159);
+    private static readonly Font Body = new Font("Segoe UI", 9);
+    private static readonly Font Heading = new Font("Segoe UI", 12, FontStyle.Bold);
+    private static readonly Font Title = new Font("Segoe UI", 19, FontStyle.Bold);
+
+    internal static void Style(Form form)
+    {
+        form.BackColor = Background;
+        form.ForeColor = Text;
+        form.Font = Body;
+        form.AutoScaleMode = AutoScaleMode.Dpi;
+    }
+
+    internal static Label Label(string text, bool heading = false, bool title = false)
+    {
+        return new Label {
+            Text = text, Dock = DockStyle.Fill, ForeColor = Text, AutoEllipsis = true,
+            TextAlign = ContentAlignment.MiddleLeft, Font = title ? Title : heading ? Heading : Body
+        };
+    }
+
+    internal static Label Notice()
+    {
+        var label = Label("");
+        label.ForeColor = Muted;
+        label.BackColor = Card;
+        label.Padding = new Padding(10, 0, 8, 0);
+        return label;
+    }
+
+    internal static Button Button(string text, Action action, Color? accent = null)
+    {
+        var button = new Button {
+            Text = text, AutoEllipsis = true, Dock = DockStyle.Fill, Margin = new Padding(3),
+            FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false,
+            BackColor = accent ?? Control, ForeColor = accent.HasValue ? Background : Text,
+            Cursor = Cursors.Hand
+        };
+        button.FlatAppearance.BorderColor = accent ?? Line;
+        button.FlatAppearance.MouseOverBackColor = accent.HasValue
+            ? ControlPaint.Light(accent.Value) : Color.FromArgb(52, 67, 89);
+        button.Click += delegate { action(); };
+        return button;
+    }
+
+    internal static TableLayoutPanel Rows(params int[] heights)
+    {
+        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = heights.Length };
+        foreach (int height in heights)
+            table.RowStyles.Add(height < 0 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.Absolute, height));
+        return table;
+    }
+
+    internal static TableLayoutPanel Columns(params int[] widths)
+    {
+        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = widths.Length, RowCount = 1 };
+        int flexible = Array.FindAll(widths, value => value < 0).Length;
+        foreach (int width in widths)
+            table.ColumnStyles.Add(width < 0 ? new ColumnStyle(SizeType.Percent, 100f / flexible)
+                                             : new ColumnStyle(SizeType.Absolute, width));
+        return table;
+    }
+}
+
+internal sealed class WarpCli
+{
+    internal readonly string StateDirectory = Path.GetFullPath(
+        Environment.GetEnvironmentVariable("APOLLO_WARP_STATE_DIR") ??
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ApolloWarp"));
+    private readonly string[] arguments;
+    private string python, cli;
+    private bool launcher;
+
+    internal WarpCli(string[] arguments)
+    {
+        this.arguments = arguments;
+    }
+
+    internal static Json Parse(string value)
+    {
+        var serializer = new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue };
+        return serializer.Deserialize<Json>(value) ?? new Json();
+    }
+
+    internal Json Read(string file)
+    {
+        try { return Parse(File.ReadAllText(Path.Combine(StateDirectory, file), Encoding.UTF8)); }
+        catch (FileNotFoundException) { return new Json(); }
+        catch (DirectoryNotFoundException) { return new Json(); }
+    }
+
+    internal string Token()
+    {
+        string token = Environment.GetEnvironmentVariable("APOLLO_WARP_TOKEN");
+        if (!String.IsNullOrEmpty(token)) return token;
+        token = Value(Read("client.json"), "token");
+        return token.Length > 0 ? token : Value(Read("agent.json"), "token");
+    }
+
+    internal static string Value(Json values, string key, string fallback = "")
+    {
+        object value;
+        return values != null && values.TryGetValue(key, out value) && value != null
+            ? Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) : fallback;
+    }
+
+    internal static bool Flag(Json values, string key, bool fallback = false)
+    {
+        bool parsed;
+        return Boolean.TryParse(Value(values, key), out parsed) ? parsed : fallback;
+    }
+
+    internal static int Count(Json values)
+    {
+        int count;
+        return Int32.TryParse(Value(values, "virtual_monitors"), out count) && count >= 1 && count <= 3 ? count : 0;
+    }
+
+    private static string FindExecutable(string name)
+    {
+        if (File.Exists(name)) return Path.GetFullPath(name);
+        if (Path.GetFileName(name) != name) return null;
+        var folders = new List<string> { AppDomain.CurrentDomain.BaseDirectory,
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            Environment.SystemDirectory };
+        folders.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator));
+        foreach (string folder in folders)
+        {
+            if (String.IsNullOrWhiteSpace(folder)) continue;
+            try
+            {
+                string path = Path.Combine(folder.Trim().Trim('"'), name);
+                if (File.Exists(path)) return Path.GetFullPath(path);
+            }
+            catch (ArgumentException) { }
+        }
+        return null;
+    }
+
+    private void Resolve()
+    {
+        if (python != null) return;
+        if (arguments.Length != 0 && arguments.Length != 2)
+            throw new InvalidOperationException("Use no arguments or supply the Python executable and cli.py.");
+
+        if (arguments.Length == 2)
+        {
+            if (!File.Exists(arguments[1]))
+                throw new FileNotFoundException("The ApolloWarp CLI could not be found.");
+            cli = Path.GetFullPath(arguments[1]);
+        }
+        else
+        {
+            foreach (string root in new[] { AppDomain.CurrentDomain.BaseDirectory,
+                                           Environment.CurrentDirectory, StateDirectory })
+            {
+                for (var directory = new DirectoryInfo(root); directory != null; directory = directory.Parent)
+                {
+                    string path = Path.Combine(directory.FullName, "apollo_warp", "cli.py");
+                    if (File.Exists(path)) { cli = path; break; }
+                }
+                if (cli != null) break;
+            }
+            if (cli == null)
+                throw new FileNotFoundException("apollo_warp\\cli.py was not found. Open ApolloWarp from its release folder or installed shortcut.");
+        }
+
+        string[] candidates = arguments.Length == 2 ? new[] { arguments[0] } : new[] { "py.exe", "python.exe" };
+        foreach (string candidate in candidates)
+        {
+            string executable = FindExecutable(candidate);
+            if (executable == null) continue;
+            bool useLauncher = String.Equals(Path.GetFileName(executable), "py.exe", StringComparison.OrdinalIgnoreCase);
+            try
+            {
+                string version = RunProcess(executable, (useLauncher ? "-3 " : "") + "--version", 5000);
+                if (!version.Contains("Python 3.")) continue;
+                python = executable;
+                launcher = useLauncher;
+                return;
+            }
+            catch (InvalidOperationException) { }
+            catch (TimeoutException) { }
+            catch (Win32Exception) { }
+        }
+        throw new InvalidOperationException("Python 3 could not be launched. Install Python 3.9+ and make py.exe or python.exe available.");
+    }
+
+    private static string Quote(string value)
+    {
+        return "\"" + Regex.Replace(value, @"(\\*)(""|$)",
+            match => match.Groups[1].Value + match.Value.Replace("\"", "\\\"")) + "\"";
+    }
+
+    internal string Run(string host, params string[] command)
+    {
+        Resolve();
+        var options = new List<string> { Quote(cli), Quote("--state-dir=" + StateDirectory) };
+        if (host != null) options.Add(Quote("--target=" + host));
+        foreach (string part in command) options.Add(Quote(part));
+        try
+        {
+            return RunProcess(python, (launcher ? "-3 " : "") + String.Join(" ", options.ToArray()), 90000).Trim();
+        }
+        catch (Exception error)
+        {
+            if (command[0] == "enroll")
+                throw new InvalidOperationException("Could not enroll. Check the share code or token.", error);
+            throw;
+        }
+    }
+
+    private string RunProcess(string executable, string options, int timeout)
+    {
+        var info = new ProcessStartInfo(executable, options) {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+        };
+        info.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
+        using (var process = Process.Start(info))
+        {
+            process.StandardInput.Close();
+            var output = Task.Factory.StartNew(() => process.StandardOutput.ReadToEnd(),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            var error = Task.Factory.StartNew(() => process.StandardError.ReadToEnd(),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            if (!process.WaitForExit(timeout))
+            {
+                if (!process.HasExited) process.Kill();
+                throw new TimeoutException("The command timed out.");
+            }
+            if (!Task.WaitAll(new Task[] { output, error }, 3000))
+                throw new TimeoutException("The command output did not close.");
+            if (process.ExitCode != 0)
+            {
+                string detail = error.Result.Trim();
+                throw new InvalidOperationException(detail.Length > 0 ? detail : "Command exited with code " + process.ExitCode);
+            }
+            return output.Result + (options.EndsWith("--version", StringComparison.Ordinal) ? error.Result : "");
+        }
+    }
+
+    internal Image DownloadFrame(Json state)
+    {
+        var endpoint = new UriBuilder("http", Value(state, "host"), Int32.Parse(Value(state, "port")),
+                                      "/api/display/secondary-frame").Uri;
+        var request = (HttpWebRequest)WebRequest.Create(endpoint);
+        string token = Token();
+        if (token.Length > 0) request.Headers["X-Warp-Token"] = token;
+        request.Timeout = request.ReadWriteTimeout = 3500;
+        request.AllowAutoRedirect = false;
+        request.Proxy = null;
+        try
+        {
+            using (var response = request.GetResponse())
+            using (var stream = response.GetResponseStream())
+            using (var frame = Image.FromStream(stream, false, true))
+                return new Bitmap(frame);
+        }
+        catch (WebException error)
+        {
+            if (error.Response == null) throw;
+            using (var response = error.Response)
+            using (var reader = new StreamReader(response.GetResponseStream()))
+            {
+                string message = Value(Parse(reader.ReadToEnd()), "error");
+                if (message.Length > 0) throw new InvalidOperationException(message);
+            }
+            throw;
+        }
+    }
+}
+
+internal sealed class WarpComputer
+{
+    internal readonly string Name;
+    internal readonly Json Metadata;
+    internal Json State;
+    internal string OfflineReason;
+    internal DateTime Checked;
+    internal WarpComputer(string name, Json metadata) { Name = name; Metadata = metadata; }
+    internal bool Streaming { get { return WarpCli.Flag(State, "streaming"); } }
+    internal string Status { get { return Streaming ? "●  Streaming" : State != null ? "●  Online" :
+        OfflineReason != null ? "●  Unavailable" : "○  Checking"; } }
+    internal bool CanTogglePrivacy { get { return State != null &&
+        (WarpCli.Value(State, "app") != "Physical Mirror" || WarpCli.Value(State, "privacy_mode") == "on"); } }
+    internal bool CanSetScreens
+    {
+        get
+        {
+            string backend = WarpCli.Value(State, "backend");
+            return State != null && (WarpCli.Value(State, "app") == "Warp Desktop" ||
+                                      (backend != "WindowsDisplay" && backend != "LinuxDisplay"));
+        }
+    }
+}
 
 internal sealed class ApolloWarpWinOverlay : Form
 {
-    private static readonly string StateDirectory =
-        Environment.GetEnvironmentVariable("APOLLO_WARP_STATE_DIR") ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ApolloWarp");
-
-    private static Dictionary<string, object> Settings(string file)
-    {
-        string path = Path.Combine(StateDirectory, file);
-        if (!File.Exists(path)) return new Dictionary<string, object>();
-        return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
-    }
-
-    private static string SharedToken()
-    {
-        string environmentToken = Environment.GetEnvironmentVariable("APOLLO_WARP_TOKEN");
-        if (!String.IsNullOrEmpty(environmentToken)) return environmentToken;
-        foreach (string file in new[] { "client.json", "agent.json" })
-        {
-            object value;
-            if (Settings(file).TryGetValue("token", out value) && value is string && (string)value != "")
-                return (string)value;
-        }
-        return "";
-    }
-
-    private readonly ContextMenuStrip menu = new ContextMenuStrip();
-    private readonly NotifyIcon tray = new NotifyIcon();
-    private readonly ToolStripMenuItem hosts = new ToolStripMenuItem();
-    private readonly string python, cli;
-    private string target;
-    private bool busy, dragged;
+    private static readonly string[] Presets = { "retina_auto", "2560x1440@120", "3840x2160@60", "1920x1080@120" };
+    private readonly WarpCli cli;
+    private readonly ApolloWarpDashboard dashboard;
+    private readonly HudPanel hud;
+    private readonly NotifyIcon tray;
+    private readonly UiTimer timer = new UiTimer { Interval = 1000 };
+    private readonly List<WarpComputer> computers = new List<WarpComputer>();
+    private Json preferences = new Json();
+    private bool ready, busy, checking, fetching, dragged;
+    private int revision;
     private Point dragStart, windowStart;
-    private Preview preview;
+    private WarpComputer selected;
+
+    internal IList<WarpComputer> Computers { get { return computers.AsReadOnly(); } }
+    internal WarpComputer Selected { get { return selected; } }
+    internal bool Ready { get { return ready && !busy; } }
+    internal bool Preference(string setting) { return WarpCli.Flag(preferences, setting, true); }
 
     [STAThread]
     private static void Main(string[] args)
@@ -54,344 +352,388 @@ internal sealed class ApolloWarpWinOverlay : Form
             if (!first) return;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            if (args.Length != 2 || !File.Exists(args[0]) || !File.Exists(args[1]))
-            {
-                MessageBox.Show("Launch ApolloWarp using the shortcut created by the Windows installer.",
-                    "ApolloWarp", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-            Application.Run(new ApolloWarpWinOverlay(args[0], args[1]));
+            Application.Run(new ApolloWarpWinOverlay(args));
         }
     }
 
-    private ApolloWarpWinOverlay(string python, string cli)
+    private ApolloWarpWinOverlay(string[] args)
     {
-        this.python = python;
-        this.cli = cli;
+        cli = new WarpCli(args);
+        WarpTheme.Style(this);
         Text = "ApolloWarp";
-        AccessibleName = Text;
+        AccessibleName = "Open ApolloWarp HUD";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(44, 44);
+        ClientSize = new Size(42, 42);
         TopMost = true;
         ShowInTaskbar = false;
-        Opacity = 0.86;
-        BackColor = Color.FromArgb(25, 66, 87);
-        ForeColor = Color.White;
+        BackColor = WarpTheme.Background;
         Cursor = Cursors.Hand;
-        using (var shape = new System.Drawing.Drawing2D.GraphicsPath())
-        {
-            shape.AddEllipse(ClientRectangle);
-            Region = new Region(shape);
-        }
-        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
-        Location = new Point(Screen.PrimaryScreen.WorkingArea.Right - Width,
-                             Screen.PrimaryScreen.WorkingArea.Top + 180);
-
-        menu.Items.Add(hosts);
-        menu.Opening += (sender, args) => RefreshHosts();
-        menu.Items.Add(Action("🔍 自动发现局域网/ZeroTier 主机 (Discover Hosts)", "discover", "--save"));
-        menu.Items.Add(Action("连入", "connect"));
-        menu.Items.Add(Action("断开", "disconnect"));
-        menu.Items.Add(Group("🕶 物理屏黑屏防窥", "privacy", "开启", "on", "关闭", "off"));
-        var presets = new ToolStripMenuItem("分辨率与刷新率");
-        foreach (string preset in new[] { "retina_auto", "2560x1440@120", "3840x2160@60", "1920x1080@120" })
-            presets.DropDownItems.Add(Action(preset, "resolution", preset));
-        menu.Items.Add(presets);
-        menu.Items.Add(Group("🎨 YUV 4:4:4 锐利文字", "yuv444", "开启", "on", "关闭", "off"));
-        menu.Items.Add(Group("⌨ Cmd ⇄ Ctrl 映射", "swap-keys", "开启", "on", "关闭", "off"));
-        menu.Items.Add(Group("🪟 虚拟副屏", "monitors", "1 屏", "1", "2 屏", "2"));
-        menu.Items.Add("打开副屏预览", null, (sender, args) => ShowPreview());
-        menu.Items.Add(Group("剪贴板", "clipboard", "推送到主机", "push", "从主机拉取", "pull"));
-        menu.Items.Add(Action("重启远端串流服务", "restart"));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("退出 ApolloWarp", null, (sender, args) => Close());
-
-        tray.Icon = SystemIcons.Application;
-        tray.ContextMenuStrip = menu;
-        tray.MouseClick += (sender, args) => {
-            if (args.Button == MouseButtons.Left) menu.Show(Cursor.Position);
+        DoubleBuffered = true;
+        dashboard = new ApolloWarpDashboard(this);
+        hud = new HudPanel(this);
+        tray = new NotifyIcon { Text = "ApolloWarp · open dashboard", Icon = SystemIcons.Application, Visible = true };
+        tray.MouseClick += (sender, e) => {
+            if (e.Button == MouseButtons.Right) ToggleHud();
+            if (e.Button == MouseButtons.Left) OpenDashboard();
         };
-        RefreshHosts();
-        tray.Visible = true;
-        Snap();
+        Rectangle area = Screen.PrimaryScreen.WorkingArea;
+        Location = new Point(area.Right - Width, area.Top + area.Height / 3);
+        timer.Tick += delegate { RefreshStatus(); RefreshPreview(); };
+        Shown += delegate {
+            OpenDashboard();
+            LoadComputers();
+            Report("Starting ApolloWarp…");
+            Work(() => cli.Run(null, "hosts"), (output, error) => {
+                ready = error == null;
+                if (ready)
+                {
+                    if (LoadComputers())
+                        Report(computers.Count == 0 ? "Enroll this client or scan for computers." : "Ready");
+                }
+                else Report(error.Message, true);
+                Render();
+                timer.Start();
+                RefreshStatus();
+            });
+        };
+    }
+
+    private static void Work<T>(Func<T> work, Action<T, Exception> done)
+    {
+        var worker = new BackgroundWorker();
+        worker.DoWork += (sender, e) => e.Result = work();
+        worker.RunWorkerCompleted += (sender, e) => {
+            worker.Dispose();
+            done(e.Error == null ? (T)e.Result : default(T), e.Error);
+        };
+        worker.RunWorkerAsync();
+    }
+
+    private bool LoadComputers()
+    {
+        try
+        {
+            Json stored = cli.Read("hosts.json");
+            preferences = cli.Read("client.json");
+            string name = selected == null ? null : selected.Name;
+            var old = new Dictionary<string, WarpComputer>(StringComparer.Ordinal);
+            foreach (var computer in computers) old.Add(computer.Name, computer);
+            var names = new List<string>(stored.Keys);
+            names.Sort(StringComparer.OrdinalIgnoreCase);
+            var updated = new List<WarpComputer>();
+            foreach (string key in names)
+            {
+                var metadata = stored[key] as Json;
+                if (metadata == null) continue;
+                WarpComputer existing;
+                if (old.TryGetValue(key, out existing) && SameMetadata(existing.Metadata, metadata))
+                    updated.Add(existing);
+                else updated.Add(new WarpComputer(key, metadata));
+            }
+            if (!computers.Exists(computer => !updated.Contains(computer)) &&
+                !updated.Exists(computer => !computers.Contains(computer))) return true;
+            computers.Clear();
+            computers.AddRange(updated);
+            selected = computers.Find(computer => computer.Name == name) ??
+                       (computers.Count > 0 ? computers[0] : null);
+            dashboard.BuildComputers();
+            hud.BuildComputers();
+            return true;
+        }
+        catch (Exception error)
+        {
+            Report(error.Message, true);
+            return false;
+        }
+    }
+
+    private static bool SameMetadata(Json before, Json after)
+    {
+        if (before.Count != after.Count) return false;
+        foreach (var entry in before)
+        {
+            object value;
+            if (!after.TryGetValue(entry.Key, out value) || !Object.Equals(entry.Value, value)) return false;
+        }
+        return true;
+    }
+
+    internal void Select(WarpComputer computer)
+    {
+        if (computer == null || computer == selected) return;
+        selected = computer;
+        dashboard.SetFrame(null, "Checking second display…");
+        Render();
+        RefreshStatus();
+    }
+
+    internal static string PresetLabel(Json state)
+    {
+        string preset = WarpCli.Value(state, "resolution", "—");
+        return preset == "retina_auto" ? "Match client" : preset;
+    }
+
+    internal void Change(WarpComputer computer, string command)
+    {
+        Json state = computer == null ? null : computer.State;
+        switch (command)
+        {
+            case "privacy":
+                Run(computer, "Updating privacy", command, WarpCli.Value(state, "privacy_mode") == "on" ? "off" : "on");
+                break;
+            case "monitors":
+                Run(computer, "Updating displays", command, (WarpCli.Count(state) % 3 + 1).ToString());
+                break;
+            case "resolution":
+                int current = Array.IndexOf(Presets, WarpCli.Value(state, "resolution"));
+                Run(computer, "Updating resolution", command, Presets[(current + 1) % Presets.Length]);
+                break;
+            default:
+                string setting = command == "swap-keys" ? "swap_keys" : command;
+                Run(null, "Updating client preferences", command, Preference(setting) ? "off" : "on");
+                break;
+        }
+    }
+
+    internal void Run(WarpComputer computer, string progress, params string[] command)
+    {
+        if (!Ready) return;
+        string name = command[0];
+        busy = true;
+        ++revision;
+        Report(progress + "…");
+        Render();
+        Work(() => cli.Run(computer == null ? null : computer.Name, command), (output, error) => {
+            if (IsDisposed || Disposing) return;
+            busy = false;
+            try
+            {
+                if (error != null) throw new InvalidOperationException(error.Message, error);
+                string result = "Done";
+                switch (name)
+                {
+                    case "enroll":
+                        foreach (WarpComputer host in computers)
+                        {
+                            host.State = null;
+                            host.OfflineReason = null;
+                            host.Checked = DateTime.MinValue;
+                        }
+                        if (!LoadComputers()) return;
+                        result = "Client enrolled";
+                        break;
+                    case "discover":
+                        if (!LoadComputers()) return;
+                        result = "Found " + WarpCli.Parse(output).Count + " computers";
+                        break;
+                    case "export-enroll":
+                        Clipboard.SetText(output);
+                        result = "Share code copied to the clipboard";
+                        break;
+                    case "yuv444":
+                    case "swap-keys":
+                        preferences = cli.Read("client.json");
+                        result = "Client preferences saved";
+                        break;
+                    case "privacy":
+                    case "resolution":
+                    case "monitors":
+                        // Display mutations return status without the selected route.
+                        Json state = WarpCli.Parse(output);
+                        if (computer.State != null)
+                            foreach (string key in new[] { "host", "port", "route" })
+                                if (computer.State.ContainsKey(key)) state[key] = computer.State[key];
+                        computer.State = state;
+                        computer.OfflineReason = null;
+                        result = "Display settings updated";
+                        break;
+                    case "connect":
+                        result = "Moonlight launched. Waiting for the host.";
+                        break;
+                    case "disconnect":
+                        result = "Disconnect requested";
+                        break;
+                    case "clipboard":
+                        result = command[1] == "push" ? "Clipboard sent" : "Clipboard received";
+                        break;
+                    case "restart":
+                        result = "Host service restart requested";
+                        break;
+                }
+                Report(result);
+            }
+            catch (Exception actionError) { Report(actionError.Message, true); }
+            finally
+            {
+                if (computer != null) computer.Checked = DateTime.MinValue;
+                Render();
+                RefreshStatus();
+            }
+        });
+    }
+
+    private void RefreshStatus()
+    {
+        if (!Ready || checking || (!dashboard.Visible && !hud.Visible) || selected == null) return;
+        DateTime now = DateTime.UtcNow;
+        WarpComputer next = null;
+        if ((now - selected.Checked).TotalSeconds >= 4) next = selected;
+        else if (dashboard.Visible)
+        {
+            foreach (var computer in computers)
+                if ((now - computer.Checked).TotalSeconds >= 10 && (next == null || computer.Checked < next.Checked))
+                    next = computer;
+        }
+        if (next == null) return;
+        WarpComputer host = next;
+        int requestRevision = revision;
+        checking = true;
+        Work(() => WarpCli.Parse(cli.Run(host.Name, "status")), (state, error) => {
+            checking = false;
+            if (IsDisposed || Disposing || revision != requestRevision || !computers.Contains(host)) return;
+            host.State = state;
+            host.OfflineReason = error == null ? null : error.Message;
+            host.Checked = DateTime.UtcNow;
+            Render();
+            RefreshPreview();
+        });
+    }
+
+    private bool CanPreview(WarpComputer host)
+    {
+        return dashboard.Visible && host != null && host.Streaming &&
+               WarpCli.Value(host.State, "app") == "Warp Desktop" && WarpCli.Count(host.State) >= 2;
+    }
+
+    private void RefreshPreview()
+    {
+        var host = selected;
+        if (!CanPreview(host))
+        {
+            dashboard.SetFrame(null, host != null && host.OfflineReason != null
+                ? "Host unavailable" : "Enable a second screen in Warp Desktop");
+            return;
+        }
+        if (busy || fetching) return;
+        Json state = host.State;
+        int requestRevision = revision;
+        fetching = true;
+        Work(() => cli.DownloadFrame(state), (frame, error) => {
+            fetching = false;
+            if (IsDisposed || Disposing || host != selected || revision != requestRevision || !CanPreview(host))
+            {
+                if (frame != null) frame.Dispose();
+                return;
+            }
+            dashboard.SetFrame(frame, error == null ? host.Name + " · Live" : error.Message);
+        });
+    }
+
+    private void Render()
+    {
+        dashboard.Render();
+        hud.Render();
+        if (!CanPreview(selected)) RefreshPreview();
+    }
+
+    internal void Report(string text, bool error = false)
+    {
+        dashboard.Report(text, error);
+        hud.Report(text, error);
+    }
+
+    internal void OpenDashboard()
+    {
+        hud.Hide();
+        dashboard.Show();
+        if (dashboard.WindowState == FormWindowState.Minimized) dashboard.WindowState = FormWindowState.Normal;
+        dashboard.Activate();
+        RefreshStatus();
+    }
+
+    private void ToggleHud()
+    {
+        if (hud.Visible) { hud.Hide(); return; }
+        Rectangle area = Screen.FromRectangle(Bounds).WorkingArea;
+        int x = Left < area.Left + area.Width / 2 ? Right + 8 : Left - hud.Width - 8;
+        hud.Location = new Point(Math.Max(area.Left, Math.Min(x, area.Right - hud.Width)),
+                                 Math.Max(area.Top, Math.Min(Top, area.Bottom - hud.Height)));
+        hud.Show();
+        hud.Activate();
+        RefreshStatus();
     }
 
     protected override bool ShowWithoutActivation { get { return true; } }
 
-    protected override void OnPaint(PaintEventArgs args)
+    protected override void OnPaint(PaintEventArgs e)
     {
-        base.OnPaint(args);
-        using (var font = new Font(FontFamily.GenericSansSerif, 16, FontStyle.Bold))
-            TextRenderer.DrawText(args.Graphics, "W", font, ClientRectangle, ForeColor,
+        base.OnPaint(e);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var fill = new SolidBrush(WarpTheme.Accent))
+        using (var font = new Font("Segoe UI", 13, FontStyle.Bold))
+        {
+            e.Graphics.FillEllipse(fill, 1, 1, Width - 2, Height - 2);
+            TextRenderer.DrawText(e.Graphics, "W", font, ClientRectangle, WarpTheme.Background,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
     }
 
-    protected override void OnMouseDown(MouseEventArgs args)
+    protected override void OnSizeChanged(EventArgs e)
     {
-        base.OnMouseDown(args);
-        if (args.Button != MouseButtons.Left) return;
+        base.OnSizeChanged(e);
+        if (Width < 2 || Height < 2) return;
+        using (var shape = new GraphicsPath())
+        {
+            shape.AddEllipse(ClientRectangle);
+            Region previous = Region;
+            Region = new Region(shape);
+            if (previous != null) previous.Dispose();
+        }
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left) return;
         dragStart = Cursor.Position;
         windowStart = Location;
         dragged = false;
         Capture = true;
     }
 
-    protected override void OnMouseMove(MouseEventArgs args)
+    protected override void OnMouseMove(MouseEventArgs e)
     {
-        base.OnMouseMove(args);
-        if (!Capture || args.Button != MouseButtons.Left) return;
+        base.OnMouseMove(e);
+        if (!Capture || e.Button != MouseButtons.Left) return;
         Point point = Cursor.Position;
         int dx = point.X - dragStart.X, dy = point.Y - dragStart.Y;
         dragged |= Math.Abs(dx) + Math.Abs(dy) > 4;
-        if (dragged) Location = new Point(windowStart.X + dx, windowStart.Y + dy);
-    }
-
-    protected override void OnMouseUp(MouseEventArgs args)
-    {
-        base.OnMouseUp(args);
-        if (args.Button == MouseButtons.Left)
+        if (dragged)
         {
-            Capture = false;
-            if (dragged) Snap();
-            else menu.Show(Cursor.Position);
+            hud.Hide();
+            Location = new Point(windowStart.X + dx, windowStart.Y + dy);
         }
-        if (args.Button == MouseButtons.Right) menu.Show(Cursor.Position);
     }
 
-    private void Snap()
+    protected override void OnMouseUp(MouseEventArgs e)
     {
+        base.OnMouseUp(e);
+        if (e.Button == MouseButtons.Right) { ToggleHud(); return; }
+        if (e.Button != MouseButtons.Left) return;
+        Capture = false;
+        if (!dragged) { ToggleHud(); return; }
         Rectangle area = Screen.FromRectangle(Bounds).WorkingArea;
         Left = Left + Width / 2 < area.Left + area.Width / 2 ? area.Left : area.Right - Width;
         Top = Math.Max(area.Top, Math.Min(Top, area.Bottom - Height));
     }
 
-    private void RefreshHosts()
+    protected override void OnFormClosed(FormClosedEventArgs e)
     {
-        List<string> names;
-        try { names = new List<string>(Settings("hosts.json").Keys); }
-        catch (Exception error)
-        {
-            hosts.Text = "目标主机 · " + error.Message;
-            return;
-        }
-        names.Sort(StringComparer.Ordinal);
-        if (!names.Contains(target)) target = names.Count > 0 ? names[0] : null;
-        hosts.DropDownItems.Clear();
-        foreach (string name in names)
-        {
-            string selected = name;
-            var item = new ToolStripMenuItem(name, null, (sender, args) => {
-                if (target != selected && preview != null) preview.Close();
-                target = selected;
-                RefreshHosts();
-            });
-            item.Checked = name == target;
-            hosts.DropDownItems.Add(item);
-        }
-        hosts.Text = "目标主机 · " + (target ?? "未配置");
-        tray.Text = "ApolloWarp";
-    }
-
-    private ToolStripMenuItem Action(string title, params string[] args)
-    {
-        return new ToolStripMenuItem(title, null, async (sender, eventArgs) => await RunAction(args));
-    }
-
-    private ToolStripMenuItem Group(string title, string command, string first, string firstValue,
-                                    string second, string secondValue)
-    {
-        var group = new ToolStripMenuItem(title);
-        group.DropDownItems.Add(Action(first, command, firstValue));
-        group.DropDownItems.Add(Action(second, command, secondValue));
-        return group;
-    }
-
-    private async Task RunAction(string[] args)
-    {
-        if (busy)
-        {
-            tray.ShowBalloonTip(2000, "ApolloWarp", "上一条命令仍在运行", ToolTipIcon.Info);
-            return;
-        }
-        string selected = target;
-        busy = true;
-        try
-        {
-            await Task.Run(() => RunCLI(selected, args));
-            if (IsDisposed) return;
-            if (args[0] == "discover") RefreshHosts();
-            if (selected != target || args[0] != "monitors") return;
-            if (args[1] == "2") ShowPreview();
-            else if (preview != null) preview.Close();
-        }
-        catch (Exception error)
-        {
-            if (!IsDisposed)
-                MessageBox.Show(this, (selected ?? "ApolloWarp") + " — " + error.Message,
-                    "ApolloWarp", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
-        finally { busy = false; }
-    }
-
-    private static string QuoteArgument(string value)
-    {
-        // Windows doubles backslashes immediately before a quote or the closing delimiter.
-        return "\"" + System.Text.RegularExpressions.Regex.Replace(value, @"(\\*)(""|$)",
-            match => match.Groups[1].Value + match.Value.Replace("\"", "\\\"")) + "\"";
-    }
-
-    private string RunCLI(string selected, params string[] args)
-    {
-        string options = QuoteArgument(cli);
-        if (selected != null) options += " " + QuoteArgument("--target=" + selected);
-        options += " " + string.Join(" ", args);
-        var info = new ProcessStartInfo(python, options) {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
-            RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
-        };
-        using (var process = Process.Start(info))
-        {
-            process.StandardInput.Close();
-            var output = process.StandardOutput.ReadToEndAsync();
-            var error = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(90000))
-            {
-                if (!process.HasExited) process.Kill();
-                throw new TimeoutException("命令运行超时");
-            }
-            if (process.ExitCode != 0)
-            {
-                string detail = error.Result.Trim();
-                throw new InvalidOperationException(detail.Length == 0
-                    ? "命令退出码 " + process.ExitCode : detail);
-            }
-            return output.Result;
-        }
-    }
-
-    private void ShowPreview()
-    {
-        if (preview != null) { preview.Activate(); return; }
-        string selected = target;
-        if (selected == null)
-        {
-            tray.ShowBalloonTip(3000, "ApolloWarp", "请先配网并发现主机", ToolTipIcon.Info);
-            return;
-        }
-        preview = new Preview(selected, () => RunCLI(selected, "status"));
-        preview.FormClosed += (sender, args) => preview = null;
-        preview.Show();
-    }
-
-    protected override void OnFormClosed(FormClosedEventArgs args)
-    {
-        if (preview != null) preview.Close();
-        tray.Visible = false;
+        timer.Dispose();
         tray.Dispose();
-        menu.Dispose();
-        base.OnFormClosed(args);
-    }
-
-    private sealed class Preview : Form
-    {
-        private readonly PictureBox image = new PictureBox();
-        private readonly Label status = new Label();
-        private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-        private Uri endpoint;
-        private bool fetching;
-
-        internal Preview(string host, Func<string> getStatus)
-        {
-            Text = host + " · 副屏预览";
-            ClientSize = new Size(760, 450);
-            image.Dock = DockStyle.Fill;
-            image.SizeMode = PictureBoxSizeMode.Zoom;
-            image.BackColor = Color.Black;
-            status.Dock = DockStyle.Bottom;
-            status.Text = "正在查找副屏…";
-            status.AutoEllipsis = true;
-            Controls.Add(image);
-            Controls.Add(status);
-            timer.Interval = 1000;
-            timer.Tick += async (sender, args) => await RefreshFrame();
-            Shown += async (sender, args) => {
-                try
-                {
-                    string result = await Task.Run(getStatus);
-                    if (IsDisposed) return;
-                    var values = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(result);
-                    endpoint = new UriBuilder("http", (string)values["host"], Convert.ToInt32(values["port"]),
-                                              "/api/display/secondary-frame").Uri;
-                    timer.Start();
-                    await RefreshFrame();
-                }
-                catch (Exception error) { if (!IsDisposed) status.Text = error.Message; }
-            };
-        }
-
-        private Image DownloadFrame()
-        {
-            var request = (HttpWebRequest)WebRequest.Create(endpoint);
-            string token = SharedToken();
-            if (token.Length > 0) request.Headers["X-Warp-Token"] = token;
-            request.Timeout = 5000;
-            request.ReadWriteTimeout = 5000;
-            request.AllowAutoRedirect = false;
-            request.Proxy = null;
-            try
-            {
-                using (var response = request.GetResponse())
-                using (var stream = response.GetResponseStream())
-                using (var frame = Image.FromStream(stream))
-                    return new Bitmap(frame);
-            }
-            catch (WebException error)
-            {
-                if (error.Response == null) throw;
-                using (var response = error.Response)
-                using (var reader = new StreamReader(response.GetResponseStream()))
-                {
-                    var values = new JavaScriptSerializer()
-                        .Deserialize<Dictionary<string, object>>(reader.ReadToEnd());
-                    object detail;
-                    if (values != null && values.TryGetValue("error", out detail))
-                        throw new InvalidOperationException(Convert.ToString(detail));
-                }
-                throw;
-            }
-        }
-
-        private async Task RefreshFrame()
-        {
-            if (fetching) return;
-            fetching = true;
-            try
-            {
-                Image frame = await Task.Run(() => DownloadFrame());
-                if (IsDisposed) { frame.Dispose(); return; }
-                if (image.Image != null) image.Image.Dispose();
-                image.Image = frame;
-                status.Text = "副屏 2 · 预览";
-            }
-            catch (Exception error)
-            {
-                if (!IsDisposed)
-                {
-                    if (image.Image != null) image.Image.Dispose();
-                    image.Image = null;
-                    status.Text = error.Message;
-                }
-            }
-            finally { fetching = false; }
-        }
-
-        protected override void OnFormClosed(FormClosedEventArgs args)
-        {
-            timer.Dispose();
-            if (image.Image != null) image.Image.Dispose();
-            base.OnFormClosed(args);
-        }
+        hud.Dispose();
+        dashboard.Dispose();
+        base.OnFormClosed(e);
     }
 }
