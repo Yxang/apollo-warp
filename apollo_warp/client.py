@@ -216,7 +216,7 @@ def moonlight_command(override=None):
             if path.is_file():
                 return [str(path)]
     if sys.platform == "win32":
-        for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+        for variable in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
             location = os.environ.get(variable)
             if location:
                 for directory in ("Moonlight Game Streaming", "Moonlight"):
