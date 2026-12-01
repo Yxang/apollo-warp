@@ -364,18 +364,16 @@ internal sealed class ApolloWarpWinOverlay : Form
         AccessibleName = "Open ApolloWarp HUD";
         FormBorderStyle = FormBorderStyle.None;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(42, 42);
-        TopMost = true;
+        ClientSize = new Size(0, 0);
+        Opacity = 0;
+        TopMost = false;
         ShowInTaskbar = false;
         BackColor = WarpTheme.Background;
-        Cursor = Cursors.Hand;
-        DoubleBuffered = true;
         dashboard = new ApolloWarpDashboard(this);
         hud = new HudPanel(this);
         tray = new NotifyIcon { Text = "ApolloWarp · open dashboard", Icon = SystemIcons.Application, Visible = true };
         tray.MouseClick += (sender, e) => {
-            if (e.Button == MouseButtons.Right) ToggleHud();
-            if (e.Button == MouseButtons.Left) OpenDashboard();
+            OpenDashboard();
         };
         Rectangle area = Screen.PrimaryScreen.WorkingArea;
         Location = new Point(area.Right - Width, area.Top + area.Height / 3);

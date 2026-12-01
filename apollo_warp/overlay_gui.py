@@ -54,33 +54,21 @@ class Overlay:
         self.hosts, self.host_buttons = {}, {}
         self.settings, self.state = {}, {}
         self.results = queue.Queue()
-        self.busy = self.checking = self.expanded = False
+        self.busy = self.checking = False
+        self.expanded = True
         self.revision = 0
         self.message = tk.StringVar(root, value="Select a computer or enroll this client.")
         self.session = tk.StringVar(root)
         self.code = tk.StringVar(root)
-        root.title("ApolloWarp")
+        root.title("ApolloWarp — Parsec Desktop")
         root.configure(bg=BG)
-        root.overrideredirect(True)
-        root.attributes("-topmost", True)
 
-        capsule = tk.Canvas(root, width=64, height=38, bg=BG, highlightthickness=0,
-                            cursor="hand2", takefocus=True)
-        capsule.create_line(16, 19, 48, 19, width=31, capstyle=tk.ROUND, fill=ACCENT)
-        capsule.create_text(32, 19, text="⚡ W", fill=BG, font=("TkDefaultFont", 11, "bold"))
-        capsule.pack(anchor="e")
-        for event in ("<Button-1>", "<Return>", "<space>"):
-            capsule.bind(event, self.toggle)
-        capsule.bind("<FocusIn>", lambda event: capsule.config(highlightthickness=1, highlightcolor=ACCENT))
-        capsule.bind("<FocusOut>", lambda event: capsule.config(highlightthickness=0))
-        root.bind("<Escape>", lambda event: self.toggle() if self.expanded else None)
-
-        self.panel = tk.Frame(root, bg=BG, highlightbackground=CONTROL, highlightthickness=1, padx=16, pady=12)
+        self.panel = tk.Frame(root, bg=BG, padx=16, pady=12)
+        self.panel.pack(fill="both", expand=True)
         header = tk.Frame(self.panel, bg=BG)
         header.pack(fill="x", pady=(0, 10))
         self.label(header, "ApolloWarp", size=15, bold=True).pack(side="left")
         self.button(header, "Quit", root.destroy).pack(side="right")
-        self.button(header, "Hide", self.toggle).pack(side="right", padx=5)
 
         row = tk.Frame(self.panel, bg=BG)
         row.pack(fill="x")
@@ -166,10 +154,6 @@ class Overlay:
 
     def dock(self):
         self.root.update_idletasks()
-        width, height = self.root.winfo_reqwidth(), self.root.winfo_reqheight()
-        x = max(0, self.root.winfo_screenwidth() - width - 8)
-        y = max(0, (self.root.winfo_screenheight() - height) // 2)
-        self.root.geometry(f"+{x}+{y}")
 
     def toggle(self, event=None):
         self.expanded = not self.expanded

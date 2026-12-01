@@ -343,7 +343,7 @@ class DisplayController:
         self.virtual_monitors = 1
         self.app = None
         self.streaming = False
-        self.privacy_preference = True
+        self.privacy_preference = not isinstance(self.backend, MacDisplay)
 
     def status(self):
         return {"privacy_mode": "on" if self.privacy_mode else "off",
@@ -400,7 +400,7 @@ class DisplayController:
                     self.set_monitors(1)
                     self.app, self.client_mode = None, None
                     self.active_mode = PRESETS[self.preset]
-                    self.privacy_preference = True
+                    self.privacy_preference = not isinstance(self.backend, MacDisplay)
                 self.streaming = False
             return self.status()
         if action == "resume" and self.app != app:
@@ -411,6 +411,8 @@ class DisplayController:
         mode = mode or self.client_mode
         requested = PRESETS[self.preset] or mode
         native_mode = isinstance(self.backend, (LinuxDisplay, MacDisplay))
+        if isinstance(self.backend, MacDisplay):
+            self.backend.privacy(False)
         if app == DESKTOP and requested and (
                 (native_mode and (not self.streaming or requested != self.active_mode))
                 or (PRESETS[self.preset] and requested != mode)):

@@ -1079,10 +1079,6 @@ private struct MainView: View {
                 settingToggle("Mac Cmd ⇄ Ctrl Mapping",
                               "Maps the macOS Command key to Ctrl on the remote host.",
                               value: model.settings.swapKeys) { model.setToggle("swap-keys", $0) }
-                Divider()
-                settingToggle("Show Floating In-Stream Pill",
-                              "Keeps the quick controls within reach at the edge of your screen.",
-                              value: model.settings.floatingPill, action: { model.setFloatingPill($0) })
             }
             .panelCard()
         }
@@ -1280,77 +1276,14 @@ private struct FrameCanvas: View {
 }
 
 @MainActor
-private struct HudPopoverView: View {
-    @ObservedObject var model: WarpModel
-    let openDashboard: () -> Void
-    let openPreview: (String) -> Void
-
-    var body: some View {
-        let name = model.selectedHost ?? model.names.first ?? ""
-        let status = model.statuses[name]?.display
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Image(systemName: "bolt.fill").foregroundStyle(Palette.teal)
-                Text("Apollo Warp HUD").font(.system(size: 13, weight: .semibold))
-                Spacer()
-                Button("Dashboard") { openDashboard() }
-                    .buttonStyle(ActionStyle(compact: true))
-            }
-            if !name.isEmpty {
-                HStack {
-                    Text(name).font(.system(size: 12, weight: .semibold))
-                    Spacer()
-                    StatusBadge(model: model, name: name, compact: true)
-                }
-                HStack(spacing: 6) {
-                    Button(status?.privateDisplay == true ? "Privacy On" : "Privacy Off") {
-                        model.togglePrivacy(name)
-                    }
-                    .buttonStyle(ActionStyle(selected: status?.privateDisplay == true, compact: true))
-                    Button("\(status?.virtual_monitors ?? 1) Screens") {
-                        model.cycleMonitors(name)
-                    }
-                    .buttonStyle(ActionStyle(compact: true))
-                    if (status?.virtual_monitors ?? 1) >= 2 {
-                        Button("2nd Screen") { openPreview(name) }
-                            .buttonStyle(ActionStyle(selected: true, compact: true))
-                    }
-                }
-                HStack(spacing: 6) {
-                    Button("Push Clip") { model.clipboard(name, push: true) }
-                        .buttonStyle(ActionStyle(compact: true))
-                    Button("Pull Clip") { model.clipboard(name, push: false) }
-                        .buttonStyle(ActionStyle(compact: true))
-                    Spacer()
-                    ConnectionButtons(model: model, name: name, compact: true)
-                }
-            } else {
-                Text("No hosts enrolled.").font(.caption).foregroundStyle(Palette.muted)
-            }
-            ToastBar(model: model, compact: true)
-        }
-        .padding(14)
-        .frame(width: 340)
-        .foregroundStyle(Palette.primary)
-        .background(Palette.background)
-        .preferredColorScheme(.dark)
-    }
-}
-
-@MainActor
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = WarpModel()
     private var dashboardWindow: NSWindow?
     private var previewWindows: [String: NSWindow] = [:]
-    private var pillPanel: NSPanel?
-    private var hudPopover: NSPopover?
-    private var statusItem: NSStatusItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         model.start()
-        setupStatusBar()
-        setupFloatingPill()
         showDashboard()
     }
 
@@ -1361,77 +1294,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showDashboard()
         return true
-    }
-
-    private func setupStatusBar() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = item.button {
-            button.image = NSImage(systemSymbolName: "bolt.circle.fill", accessibilityDescription: "Apollo Warp")
-            button.target = self
-            button.action = #selector(toggleHudFromStatusBar(_:))
-        }
-        statusItem = item
-    }
-
-    @objc private func toggleHudFromStatusBar(_ sender: AnyObject?) {
-        showDashboard()
-    }
-
-    private func setupFloatingPill() {
-        let panel = NSPanel(
-            contentRect: NSRect(x: 24, y: 520, width: 42, height: 42),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.level = .floating
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.isMovableByWindowBackground = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-
-        let button = NSButton(frame: NSRect(x: 0, y: 0, width: 42, height: 42))
-        button.title = "⚡"
-        button.bezelStyle = .regularSquare
-        button.isBordered = false
-        button.wantsLayer = true
-        button.layer?.cornerRadius = 21
-        button.layer?.backgroundColor = NSColor(calibratedRed: 0.08, green: 0.11, blue: 0.16, alpha: 0.92).cgColor
-        button.layer?.borderWidth = 1.5
-        button.layer?.borderColor = NSColor(calibratedRed: 0.08, green: 0.72, blue: 0.65, alpha: 0.85).cgColor
-        button.target = self
-        button.action = #selector(toggleHudPopover(_:))
-        panel.contentView = button
-        panel.orderFrontRegardless()
-        pillPanel = panel
-
-        let popover = NSPopover()
-        popover.behavior = .transient
-        popover.contentSize = NSSize(width: 340, height: 210)
-        popover.contentViewController = NSHostingController(
-            rootView: HudPopoverView(
-                model: model,
-                openDashboard: { [weak self] in
-                    self?.hudPopover?.performClose(nil)
-                    self?.showDashboard()
-                },
-                openPreview: { [weak self] host in
-                    self?.hudPopover?.performClose(nil)
-                    self?.openPreviewWindow(host)
-                }
-            )
-        )
-        hudPopover = popover
-    }
-
-    @objc private func toggleHudPopover(_ sender: NSView) {
-        guard let popover = hudPopover else { return }
-        if popover.isShown {
-            popover.performClose(sender)
-        } else {
-            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxX)
-        }
     }
 
     func showDashboard() {

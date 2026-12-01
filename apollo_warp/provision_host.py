@@ -22,6 +22,7 @@ APOLLO_SETTINGS = {
     "fec_percentage": "10",
     "headless_mode": "disabled",
     "origin_web_ui_allowed": "pc",
+    "system_tray": "disabled",
 }
 APP_NAMESPACE = uuid.UUID("30c72138-719c-46de-b4c0-632f85709976")
 
